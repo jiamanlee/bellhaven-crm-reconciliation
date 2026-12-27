@@ -1,39 +1,112 @@
-# Bellhaven | CRM ownership review
+# Bellhaven | CRM Ownership Reconciliation
 
-This local Python app compares the operator's current portfolio with a single CRM workspace. A scheduled refresh can produce proposals. Only an individual approval in the review screen can initiate a CRM change.
+A Python-based CRM reconciliation tool that identifies facility ownership discrepancies, presents matching evidence for human review, and applies approved changes through the CRM API.
 
-## Run locally
+## 1. Overview
 
-Use Python 3.9+ in the extracted project directory. On macOS, run `bash Start.command` to create a local environment if needed and launch the app.
+- Extracts facility information from the operator's website and retrieves all CRM accounts.
+- Identifies missing accounts, ownership changes, duplicates, and data discrepancies.
+- Provides a review interface with matching evidence and proposed changes.
+- Executes only approved CRM updates and maintains a persistent decision log.
+- Supports scheduled refreshes and safe reruns.
 
-```sh
+**Validation Results:** 35 website facilities identified, 22 CRM changes verified, zero pending proposals after refresh, and all 9 automated tests passed.
+
+## 2. Quick Start
+
+**Requirements:** Python 3.9+
+
+On macOS, run:
+
+```bash
+bash Start.command
+```
+
+Alternatively, set up the environment manually:
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m unittest -v
 python review.py serve
 ```
 
-On Windows activate with .venv\Scripts\activate. On first launch, paste only the sandbox token into the hidden terminal prompt. The first scrape takes a little time. The browser opens at http://127.0.0.1:8765. On subsequent launches use Connect CRM to refresh account evidence. Refresh both sources also re-scrapes the website. Stop with Ctrl+C. Run only one local server per workspace. The private directory is local state, so keep it across runs, use separate installations for different workspaces and exclude it from source control.
+On Windows, activate the environment using `.venv\Scripts\activate`.
 
-## Review
+Enter the sandbox API token when prompted and open http://127.0.0.1:8765.
 
-Select a proposal and compare the source link, billing address, care, phone, account ID, parent and balances. Expand candidate evidence for alternatives. Reject records a local decision. Approve sends only the proposed fields, then checks the CRM inventory for the result. For CHOW it also completes the approved link. Check the decision log and the read-only CRM browser. Re-run the refresh after review. A rejected proposal can remain visible in the full reconciliation without returning to the pending queue.
+Keep the local `private/` directory across runs to preserve review history. Credentials and runtime data are excluded from source control.
 
-## How it works
+## 3. Matching Logic
 
-- **sources.py** combines homepage features with all directory pages, validates both published counts, and reads detail pages including all care offerings. The initial run found 34 directory locations plus one homepage-only community. It paginates all CRM accounts without a brand filter, validating total count and unique IDs.
-- **matching.py** compares normalized fields across facilities, excluding parent rows, previous CHOW accounts and linked duplicates. Exact street contributes 45, name similarity up to 20, phone 15, ZIP 10, city 5 and state 5. Missing values earn zero. Scores rank evidence and are not probabilities. State must agree, along with local address evidence or phone. A phone-only lead also needs name, city and ZIP corroboration for a direct fix. Exact phone is useful for ties but can change after acquisition. A PO box may be a valid billing address.
-- **Identity and ownership**. Separate names at a shared address can represent different operators. Prefer an exact Bellhaven account when supported. Where unresolved, propose a review flag without changing ownership. For same-owner duplicates require matching name, address and care, a unique phone advantage and no billing exposure on the losing copy. Inactivate it and set duplicate_of_account. No merge or deletion. Absence from both sources prompts Needs Review and a note, retaining the parent until ownership can be confirmed. Create only when no candidate passes the geographic gate. For new accounts map Memory Support to Memory Care and Short-Term Rehabilitation & Nursing to Skilled Nursing. Use the first offering for the single care field and retain all in the note.
-- **review.py** checks all CRM pages immediately before approval and recomputes the proposal. A changed proposal stops the write. Positive lifetime revenue AND positive outstanding AR trigger CHOW. Create a new Bellhaven account, verify its identity, and patch only chow_current_account on the old account. If either balance is zero, reparent directly. Missing or invalid balances require review. The app checks the resulting fields after writes. It assumes the API accepts flat JSON fields and returns them in the paginated list.
-- **Persistence**. SQLite stores the snapshot and one decision per action, account ID, source URL and proposed payload. A changed correction may generate a new proposal. Keep the database. An interrupted approval remains in Checking. Verify / finish can locate an already-created record and complete the approved CHOW link. It never automatically repeats an uncertain POST. If the result is missing or ambiguous, stop and reconcile manually with the CRM before resetting the affected log entry. There is no distributed transaction across SQLite and the CRM. Use a single reviewer and avoid concurrent edits.
-- **Daily run**. daily.cron is an example, not installed. Adjust paths, create private/ first and supply CRM_TOKEN through the scheduler environment. Run python review.py sync to refresh the local snapshot and count pending decisions. A failed scrape leaves the previous snapshot intact. The scheduled job has no approval path.
-- **Tests**. test_review.py uses synthetic accounts and a fake CRM. It covers billing branches, recovery, stale decisions, duplicate handling, state conflicts, rejection persistence and HTTP form protection. No real credentials are required.
+Facility identity and ownership are evaluated separately using normalized fields and weighted matching.
 
-## Short writeup
+| Matching Field | Weight |
+|---|---:|
+| Street address | 45% |
+| Facility name | 20% |
+| Phone number | 15% |
+| ZIP code | 10% |
+| City | 5% |
+| State | 5% |
 
-I treated facility identity and parent ownership as separate decisions. I combined the directory and homepage to capture locations missing from the directory, then compared each site against all facility accounts, including those with unrelated names. Street address carries the most weight. I used phone and name as supporting evidence, with a state check to avoid same-name matches across markets. I kept alternate candidates visible because a shared address alone cannot establish ownership.
+Scores rank candidate evidence rather than represent probabilities. Geographic validation prevents false matches across markets, while ambiguous candidates are flagged for human review.
 
-The reviewer sees the proposed fields and billing exposure before approving. I preserve the original account when both revenue history and open AR exist, link it to the new account, and retain a decision log for daily reruns. For duplicates I keep the better-supported record. I flag unlisted sites for investigation because website absence alone does not prove a sale.
+The system classifies discrepancies into Create, Update, Reparent, CHOW, Duplicate, Unlisted, and Ambiguous.
 
-I used ChatGPT and Codex to draft the scraper, matching logic, review interface and tests. I checked the data profile, questioned the reliability of individual fields and used a simulated review run to check replay behavior. Next I would validate the weights against labeled decisions, add ownership history and use server-side idempotency keys if supported.
+## 4. Review and Data Integrity
+
+The reviewer compares website and CRM evidence before approving or rejecting each proposal.
+
+- **Ownership changes:** Reparent directly when either lifetime revenue or outstanding AR is zero. When both are positive, create a new account and link the original through `chow_current_account`, preserving its financial history.
+- **Duplicates:** Retain the better-supported account, inactivate the duplicate, and populate `duplicate_of_account`. No accounts are merged or deleted.
+- **Unlisted facilities:** Flag as Needs Review rather than assume an ownership change.
+- **Ambiguous records:** Require further investigation before changing ownership.
+
+The application revalidates proposals before writing, verifies CRM changes afterward, and stores decisions in SQLite to prevent repeated proposals. Interrupted writes require verification before retrying.
+
+## 5. Scheduling and Testing
+
+The included `daily.cron` provides an example schedule for daily reconciliation at 6:15 AM. Configure the deployment path and `CRM_TOKEN` securely before enabling it.
+
+Manual refresh:
+
+```bash
+python review.py sync
+```
+
+Run automated tests:
+
+```bash
+python -m unittest -v
+```
+
+The nine tests cover ownership changes, duplicate handling, geographic conflicts, missing balances, interrupted API responses, stale proposals, rejection persistence, and web functionality.
+
+Scheduled refreshes generate proposals only; CRM changes require individual approval.
+
+## 6. Project Structure
+
+| File | Purpose |
+|---|---|
+| `sources.py` | Website scraping and CRM integration |
+| `matching.py` | Entity matching and classification |
+| `review.py` | Review workflow, persistence, and CRM updates |
+| `templates/index.html` | Review interface |
+| `test_review.py` | Automated tests |
+| `daily.cron` | Daily scheduling configuration |
+| `requirements.txt` | Python dependencies |
+| `Start.command` | macOS startup script |
+
+## 7. AI Usage and Next Steps
+
+ChatGPT and Codex assisted with implementation, debugging, and test development. I reviewed the matching evidence, evaluated business rules, completed the CRM approvals, and validated the reconciliation results.
+
+Future improvements include:
+
+- Calibrating matching weights against labeled examples.
+- Introducing AI-assisted recommendations for ambiguous matches while retaining human approval.
+- Improving review navigation through persistent scroll position and automatic advancement.
+- Adding ownership history, server-side idempotency keys where supported, and multi-user concurrency controls.
+
+The current implementation is designed for a single reviewer and CRM workspace.
