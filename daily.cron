@@ -1,0 +1,2 @@
+# Daily at 06:15 local time. Configure CRM_TOKEN securely and adjust the project path.
+15 6 * * * cd /opt/bellhaven && mkdir -p private && .venv/bin/python review.py sync >> private/sync.log 2>&1

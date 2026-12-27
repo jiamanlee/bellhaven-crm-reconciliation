@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bellhaven · Ownership review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f3;color:#152f35;font:15px/1.45 -apple-system,BlinkMacSystemFont,Arial,sans-serif}main{max-width:1230px;margin:auto;padding:24px}
+header,form,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.bar{justify-content:space-between}header{background:#12383c;color:white;padding:16px 4%}header b{letter-spacing:2px;font-size:14px}
+button,input{font:inherit;border:1px solid #bccdc9;border-radius:7px;padding:9px 14px;background:white;color:#153a3b}button{cursor:pointer;font-weight:600}button:hover,a.card:hover{background:#d6eee6;color:#133}button:disabled{opacity:.45;cursor:default}
+.primary{background:#006c59;color:white;border-color:#006c59}a{color:#006556;text-decoration:none}h1,h2,p{margin:0 0 12px}h1{font:normal 32px Georgia}h2{font-size:23px;line-height:1.2}small,summary{color:#52696e}summary{cursor:pointer}
+.grid{display:grid;grid-template-columns:29% 1fr;gap:18px;margin:12px 0}aside,article,details{background:white;border:1px solid #dae2df;border-radius:12px;overflow:hidden}aside{max-height:73vh;overflow:auto}article,details{padding:20px}details{margin:10px 0}article details{padding:10px}
+.card{display:block;padding:13px 16px;border-bottom:1px solid #e5ebe9;color:inherit;font-weight:600}.selected{background:#dceee8;box-shadow:inset 4px 0 #00725e}
+.tag{font-size:11px;text-transform:uppercase;font-weight:700;letter-spacing:1px;color:#006556;display:block;margin-bottom:4px}.CHOW,.Ambiguous,.Unlisted{color:#a24812}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;table-layout:fixed}td,th{vertical-align:top;padding:6px 8px;border-bottom:1px solid #edf0ee;overflow-wrap:anywhere}th{color:#54686c;font-size:12px}td:first-child,th:first-child{width:19%}
+.notice,.change{padding:12px 15px;margin:10px 0;background:#e4f3ed;border-radius:8px;overflow-wrap:anywhere}.change{background:#f8f4e9}code{font-size:13px}article form{justify-content:flex-end;margin-top:14px}
+@media(max-width:760px){.grid{display:block}aside{max-height:170px;margin-bottom:12px}main,article{padding:10px}}
+</style>
+</head>
+<body>
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{csrf}}">{% endmacro %}
+<header><b>BELLHAVEN &nbsp; / &nbsp; REVENUE OPERATIONS</b>
+<form method="post">{{hidden()}}{% if connected %}● CRM connected <button name="action" value="refresh">Refresh both sources</button>{% else %}
+<input type="password" name="token" placeholder="CRM token" autocomplete="off" required><button name="action" value="connect">Connect CRM</button>{% endif %}</form></header>
+<main>
+{% for msg in get_flashed_messages() %}<div class="notice">{{msg}}</div>{% endfor %}
+{% if stalled %}<form class="change" method="post">{{hidden()}}Approved, verification pending · {{stalled.item.title}}
+<input type="hidden" name="id" value="{{stalled.id}}"><button name="action" value="recover">Verify / finish approved link</button></form>{% endif %}
+<div class="bar"><h1>Ownership review</h1><small>{{pending|length}} pending &nbsp; / &nbsp; {{history|length}} logged &nbsp; · &nbsp; Snapshot {{stamp}} UTC</small></div>
+<div class="grid"><aside>
+{% for row in pending %}<a class="card {{'selected' if row==p}}" href="?id={{row.id}}"><span class="tag {{row.kind}}">{{row.kind}}</span>{{row.title}}</a>{% else %}<div class="card">No pending changes</div>{% endfor %}
+</aside><article>
+{% if p %}{% set r=p.current %}{% set w=p.site %}
+<div class="bar"><span class="tag {{p.kind}}">{{p.kind}} · {{p.aid or 'New account'}}</span>
+{% if w %}<a target="_blank" rel="noreferrer" href="{{w.source_url}}">View source ↗</a>{% endif %}</div>
+<h2>{{p.title}}</h2><p>{{p.reason}}</p>
+<table><tr><th>Evidence</th><th>Website</th><th>CRM · current</th></tr>
+<tr><td>Name</td><td>{{w.name if w else 'Not listed'}}</td><td>{{r.name if r else 'No qualified match'}}</td></tr>
+<tr><td>Address</td><td>{{w.street}} {{w.city}} {{w.state}} {{w.zip}}</td><td>{{r.billing_street}} {{r.billing_city}} {{r.billing_state}} {{r.billing_zip}}</td></tr>
+<tr><td>Phone</td><td>{{w.phone or '—'}}</td><td>{{r.phone or '—'}}</td></tr>
+<tr><td>Care</td><td>{{w.care_offerings|join(', ') if w else '—'}}</td><td>{{r.care_type or '—'}}</td></tr>
+<tr><td>Parent</td><td>{{'Bellhaven Senior Living' if w else 'Unknown'}}</td><td>{{r.parent_name or '—'}}</td></tr>
+{% if r %}<tr><td>{{r.status}}</td><td>Revenue &nbsp; <b>{{r.lifetime_revenue}}</b></td><td>Open AR &nbsp; <b>{{r.outstanding_ar}}</b></td></tr>{% endif %}</table>
+{% if p.candidates %}<details {{'open' if p.candidates|length>1 or not r}}><summary>Candidate evidence · {{p.candidates[0].score}} / 100 · exact fields and alternatives</summary>
+{% for t in p.candidates %}<p><b>{{t.score}} · {{t.row.name}}</b> · {{t.row.account_id}}<br><small>{{t.row.billing_street}}, {{t.row.billing_city}} {{t.row.billing_state}} {{t.row.billing_zip}} · {{t.row.phone}} · {{t.row.parent_name or 'No parent'}}<br>Exact fields · {{t.fields|join(', ') or 'none'}}</small></p>{% endfor %}</details>{% endif %}
+<div class="change"><b>{{'Create under Bellhaven' if p.kind in ['Create','CHOW'] else 'Proposed changes'}}</b>
+{% for k,v in p.changes.items() %}<div><code>{{k}}</code> &nbsp; {% if r and p.kind!='CHOW' %}{{r[k] if r[k] is not none else '—'}} → {% endif %}<strong>{{v}}</strong></div>{% endfor %}
+{% if p.kind=='CHOW' %}Old account · chow_current_account → new ID only{% endif %}</div>
+<form method="post">{{hidden()}}<input type="hidden" name="id" value="{{p.id}}">
+{% if not connected %}<small>Connect to enable writes</small>{% endif %}<button name="action" value="reject" {{'disabled' if stalled}}>Reject</button>
+<button class="primary" name="action" value="approve" {{'disabled' if not connected or stalled}}>Approve &amp; write to CRM</button></form>
+{% else %}Review complete. Check the decision log and refresh both sources to verify.{% endif %}
+</article></div>
+<details><summary>Decision log · {{history|length}}</summary>{% for h in history %}<p>{{h.stamp}} UTC · {{h.state}} · {{h.item.kind}} · {{h.item.title}} · {{h.target}}</p>{% endfor %}</details>
+<details><summary>Full reconciliation · includes unchanged accounts</summary>{% for i in items %}<p>{{i.kind}} · {{i.title}} · {{i.aid or '—'}} · {{i.reason}}</p>{% endfor %}</details>
+</main></html>
